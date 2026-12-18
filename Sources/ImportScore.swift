@@ -40,10 +40,12 @@ enum ScoreImporter {
     static func setDegrees(_ bar: inout Bar, key: String) {
         let root = tonic(bar.key ?? key) % 12
         let digits = ["1", "♯1", "2", "♭3", "3", "4", "♯4", "5", "♭6", "6", "♭7", "7"]
-        // Anchor 1 at the closest C4-relative tonic (G3, A3, D4...).
-        let base = (root >= 6 ? 48 : 60) + root
         for i in bar.mel.indices {
-            guard let pitch = bar.mel[i].midi else { continue }
+            let written = bar.mel[i].writtenMidi
+            guard let pitch = written ?? bar.mel[i].midi else { continue }
+            // GP numbers use the written tonic in octave 4. For imports without
+            // a written pitch keep the existing nearest-to-C4 convention.
+            let base = (written == nil && root >= 6 ? 48 : 60) + root
             let delta = pitch - base
             bar.mel[i].p = digits[(delta % 12 + 12) % 12]
             bar.mel[i].oct = Int(floor(Double(delta) / 12))

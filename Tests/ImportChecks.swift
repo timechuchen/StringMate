@@ -4,6 +4,31 @@ import Foundation
 // Synthetic boundary fixtures live only in this executable. Pass real score
 // files as arguments to check all eight extensions and the persisted model.
 @main struct ImportChecks {
+    static func checkNumberedPitch() {
+        let config = Data([0, 0, 0, 1, 0, 0, 0, 0, 2, 2, 8])
+        precondition(ImportGP.numberedParts(config) == [false, true])
+        precondition(ImportGP.numberedParts(config.dropLast()).isEmpty)
+        let tab = Bar(number: 1, ticks: 3840, bpm: 80, meter: "4/4", tab: [], mel: [], key: "C#")
+        var part = tab
+        part.key = "C"
+        part.mel = [(57, 69), (60, 72), (45, 57), (81, 81)].enumerated().map { i, pitches in
+            Degree(t: i * ppq, d: ppq, p: "0", oct: 0, midi: pitches.0, writtenMidi: pitches.1)
+        }
+        ScoreImporter.setDegrees(&part, key: "C#")
+        let score = Score(
+            id: "gp", title: "", artist: "", key: "C#", shapeKey: "C", bpm: 80,
+            tracks: [
+                Track(name: "Steel Guitar", bars: [tab], capo: 1, gpNumbered: false),
+                Track(name: "Steel Guitar", bars: [part], gpNumbered: true)
+            ], order: [0], practice: [], sections: [], shortSections: [])
+        let route = Timeline(score: score)
+        precondition(route.track == 0 && route.melody == 1 && route.bars[0].key == "C")
+        let notes = route.bars[0].mel
+        precondition(notes.map(\.p) == ["6", "1", "6", "6"] && notes.map(\.oct) == [0, 1, -1, 1])
+        precondition(notes.compactMap(\.midi) == [57, 60, 45, 81])
+        precondition(Timeline(score: score, melody: 0).bars[0].key == "C#")
+    }
+
     private static func rejects(_ data: Data, _ filename: String) {
         do {
             _ = try ScoreImporter.parse(data, filename: filename)
@@ -11,6 +36,7 @@ import Foundation
         } catch {}
     }
     static func main() throws {
+        checkNumberedPitch()
         let malformed = [
             "<doc/>", "<score-partwise/>", "<score-timewise/>", "<score-partwise><part-list>",
             "<!DOCTYPE x [<!ENTITY x 'data'>]><score-partwise>&x;</score-partwise>",
@@ -71,6 +97,29 @@ import Foundation
         precondition(full.bars[0].tab[1].c == "G" && full.bars[0].tab[1].t == 1920)
         precondition(full.bars[0].tab[1].special == "chord")
         precondition(full.bars[0].mel.first?.w == "甲" && full.bars[2].mel.first?.w == "乙")
+        var split = parsed
+        split.tracks.append(parsed.tracks[0])
+        split.tracks[1].muted = true
+        split.tracks[0].bars[0].mel[0].w = ""
+        split.tracks[0].bars[0].mel[0].verses = [" ", ""]
+        let vocal = Timeline(score: split)
+        precondition(vocal.track == 0 && vocal.melody == 1 && vocal.firstLyricBar == 1)
+        precondition(vocal.bars[2].mel[0].w == "乙" && vocal.lyrics(at: 0).first?.word == "甲")
+        precondition(Timeline(score: split, melody: 0).melody == 0)
+        split.tracks[0].bars[1].ending = "2"
+        split.tracks[1].bars[1].mel[0].verses = ["", "丙"]
+        split.tracks[1].bars[1].mel[1].verses = ["丁", ""]
+        // An alternate ending occurs once. Do not fill an intentional
+        // gap on the chosen line with a syllable from a different verse.
+        precondition(Timeline(score: split).bars[1].mel.map(\.w) == ["丙", ""])
+        split.tracks[1].bars[1].mel[0].verses = ["", ""]
+        precondition(Timeline(score: split).bars[1].mel.map(\.w) == ["", "丁"])
+        split.tracks[1].bars[0].ending = "1,3"
+        split.tracks[0].bars[0].ending = "1,3"
+        split.tracks[1].bars[0].mel[0].verses = ["", "", "戊"]
+        precondition(Timeline(score: split).bars[2].mel[0].w == "戊")
+        split.tracks.append(split.tracks[1])
+        precondition(split.defaultMelody(for: 0) == 0 && split.defaultMelody(for: 2) == 2)
         precondition(full.originalBPM(5759) == 90 && full.originalBPM(5760) == 75)
         precondition(full.originalBPM(7680) == 90)
         let timewise = """

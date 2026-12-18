@@ -13,6 +13,7 @@ struct SongState: Codable, Equatable {
     var title = "", artist = ""
     var favorite = false, simple = false, short = false
     var track = 0, melody = 0, position = 0, otherPosition = 0
+    var automaticMelody: Bool?
     var audio = AudioConfig()
     var otherA: Int?, otherB: Int?
     var tab = PaperOptions(), numbered = PaperOptions(simple: true)
@@ -25,6 +26,15 @@ struct SongState: Codable, Equatable {
     var paper: PaperOptions {
         get { simple ? numbered : tab }
         set { if simple { numbered = newValue } else { tab = newValue } }
+    }
+
+    mutating func selectTrack(_ index: Int, in score: Score) {
+        // Older libraries saved identical indices by default. A distinct
+        // melody was a deliberate selection, so keep it on the first open.
+        let automatic = automaticMelody ?? (melody == track)
+        automaticMelody = automatic
+        track = index
+        if automatic { melody = score.defaultMelody(for: index) }
     }
 }
 struct Record: Codable, Identifiable {
@@ -161,7 +171,17 @@ enum ToolSheet: String, Identifiable {
         var all = try Database.bundled()
         let files = try db?.imported() ?? []
         imported.removeAll()
-        for file in files {
+        for var file in files {
+            // Older GP caches contain only the sounding pitch. Rebuild from
+            // the stored original once, keeping the old score if it fails.
+            let ext = URL(fileURLWithPath: file.filename).pathExtension.lowercased()
+            if ext.hasPrefix("gp"), file.score.tracks.first?.gpNumbered == nil,
+                let updated = try? ScoreImporter.parse(file.data, filename: file.filename).checked(),
+                updated.id == file.score.id
+            {
+                file.score = updated
+                try? db?.write(file, key: "file:" + updated.id)
+            }
             all.append(try file.score.checked())
             imported[file.score.id] = file.added
         }
@@ -175,9 +195,8 @@ enum ToolSheet: String, Identifiable {
         let score = try file.score.checked()
         guard score.tracks.indices.contains(track) else { throw MateError("音轨不存在") }
         guard info[score.id] == nil else { throw MateError("曲库中已有这份曲谱") }
-        var settings = initial(score)
-        settings.track = track
-        settings.melody = track
+        var settings = initial(score, track: track)
+        settings.numbered.lyrics = score.tracks[settings.melody].hasLyrics
         var next = journal
         next.states[score.id] = settings
         try db.transaction {
@@ -189,14 +208,13 @@ enum ToolSheet: String, Identifiable {
         journal = next
         songs.append(score)
     }
-    func initial(_ s: Score) -> SongState {
+    func initial(_ s: Score, track: Int? = nil) -> SongState {
         var value = SongState()
         value.audio.bpm = s.bpm * journal.speed
         value.audio.timbre = journal.sound
         value.audio.countIn = journal.countIn
         value.audio.reference = s.audio != nil
-        value.track = s.guitarIndex
-        value.melody = value.track
+        value.selectTrack(track ?? s.guitarIndex, in: s)
         value.tab.follow = journal.follow
         value.numbered.follow = journal.follow
         value.tab.size = journal.scale
@@ -278,6 +296,7 @@ enum ToolSheet: String, Identifiable {
         reading = read
         var target = value(score)
         if preview { target = initial(score) }
+        target.selectTrack(mark?.track ?? target.track, in: score)
         if let mark {
             if target.short != mark.short {
                 target.otherPosition = target.position
@@ -288,7 +307,6 @@ enum ToolSheet: String, Identifiable {
             }
             target.short = mark.short
             target.position = mark.start
-            target.track = mark.track
             if mark.hand {
                 handRequest = mark.start
             } else {
@@ -318,17 +336,23 @@ enum ToolSheet: String, Identifiable {
         state = s
         rebuild(t.score)
     }
-    func track(_ id: Int, melody: Bool) {
+    func selectTrack(_ id: Int) {
+        guard let t = timeline, t.score.tracks.indices.contains(id) else { return }
+        player.pause()
+        state.position = player.tick
+        state.selectTrack(id, in: t.score)
+        rebuild(t.score)
+    }
+    func selectMelody(_ id: Int?) {
         guard let t = timeline else { return }
-        if melody {
-            state.melody = id
-            timeline = Timeline(score: t.score, short: t.short, track: t.track, melody: id)
-        } else {
-            player.pause()
-            state.position = player.tick
-            state.track = id
-            if state.melody == t.track { state.melody = id }
-            rebuild(t.score)
+        let melody = id ?? t.score.defaultMelody(for: t.track)
+        guard t.score.tracks.indices.contains(melody) else { return }
+        state.automaticMelody = id == nil
+        state.melody = melody
+        if melody != t.melody {
+            let route = Timeline(score: t.score, short: t.short, track: t.track, melody: melody)
+            timeline = route
+            player.updateMelody(route)
         }
     }
     func toggle() {

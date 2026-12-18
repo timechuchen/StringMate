@@ -1,6 +1,6 @@
 // Only the data readers of the locally bundled alphaTab are called. The input
 // is either a string of GPIF data or a Uint8Array, never JavaScript source.
-function readGuitarPro(format, input) {
+function readGuitarPro(format, input, numberedParts) {
     const settings = new alphaTab.Settings();
     settings.importer.maxDecodingBufferSize = 32 * 1024 * 1024;
     settings.importer.gp3To5encoding = 'gb18030';
@@ -102,12 +102,15 @@ function readGuitarPro(format, input) {
         const guitar = !st.isPercussion && tuning.length === 6;
         const title = track.name || '音轨 '+(track.index+1);
         const name = track.staves.length === 1 ? title : title + ' · ' + (st.index+1);
+        const gpNumbered = numberedParts?.length === score.tracks.length
+            ? !!numberedParts[track.index] : !!st.showNumbered;
         const result = {name, capo:st.capo, tuning, muted:!!info.isMute,
-            guitar, source:'', program:info.program, bars:[]};
+            guitar, gpNumbered, source:'', program:info.program, bars:[]};
         for (let index=0;index<bars.length;index++) {
             const b = st.bars[index], tab = [], mel = [];
             if (!b) throw new Error('音轨缺少小节');
-            const key = keyAt(staff.bars[index], staff.capo);
+            // This staff's written key, independent of a capo on the TAB staff.
+            const key = keyAt(b, 0);
             for (const v of b.voices) for (const beat of v.beats) {
                 if (beat.isEmpty && !beat.chord) continue;
                 if (++count > 240000) throw new Error('音符数量超出限制');
@@ -125,11 +128,13 @@ function readGuitarPro(format, input) {
                     special:beat.slap || beat.deadSlapped ? 'slap' : beat.tap || beat.golpe ? 'tap' :
                         beat.isEmpty && c ? 'chord' : '', voice:v.index});
                 if (v.index === 0 || beat.lyrics?.some(Boolean)) {
-                    const high = notes.slice().sort((a,b)=>b.midi-a.midi)[0];
+                    const hi = notes.reduce((best,n,i)=>n.midi > notes[best].midi ? i : best, 0);
+                    const high = notes[hi];
                     const verses = beat.lyrics?.map(w=>w || '');
                     mel.push({t,d,p:'0',oct:0,w:verses?.[0]||'',from:!!high?.from,to:!!high?.to,
                         slurFrom:!!beat.notes.some(n=>n.isSlurDestination),
-                        slurTo:!!beat.notes.some(n=>n.isSlurOrigin),tri,midi:high?.midi,verses});
+                        slurTo:!!beat.notes.some(n=>n.isSlurOrigin),tri,midi:high?.midi,
+                        writtenMidi:high ? Math.round(beat.notes[hi].displayValue) : undefined,verses});
                 }
             }
             for (const a of tab) {

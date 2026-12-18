@@ -8,6 +8,10 @@ struct HandBoard: View {
     @Binding var options: HandOptions
     var a: Int?
     var b: Int?
+    var finalLap = false
+    var targetTick: Int?
+    var atTarget = false
+    var onTransition: ((Int, Int) -> Void)?
     let onHand: (Int) -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -20,12 +24,13 @@ struct HandBoard: View {
     /// Forecast across the actual A–B boundary, never across a discarded ending.
     private func future(_ target: Int?) -> (HandShape, Int)? {
         if let a, let b, a <= tick && tick < b, target == nil || (target ?? 0) >= b {
-            return (shape(a), b)
+            return finalLap ? nil : (shape(a), b)
         }
         return target.map { (shape($0), $0) }
     }
 
     private func prediction(_ now: HandShape) -> HandShape? {
+        if let targetTick { return options.forecast == 0 ? nil : shape(targetTick) }
         guard options.forecast != 0,
             let (future, at) = future(options.single ? now.nextAttack : now.next)
         else { return nil }
@@ -36,33 +41,31 @@ struct HandBoard: View {
 
     var body: some View {
         let now = shape(tick)
-        let next = future(now.nextChord ?? (now.name.isEmpty ? now.next : nil))?.0
+        let destination = future(targetTick ?? now.nextChord ?? (now.name.isEmpty ? now.next : nil))
+        let next = destination?.0
         let track = timeline.score.tracks[timeline.track]
         let strings = min(12, max(6, track.tuning.count))
-        let preview = prediction(now)
         let palette = ScorePalette(dark: scheme == .dark, highlight: options.currentColor)
-        let pose = options.teaching == true ? HandTeaching.solve(now, capo: track.capo) : nil
+        let transition = comparison(now, destination, capo: track.capo)
         GeometryReader { geo in
             let width = geo.size.width
             let side = min(124, max(44, width * 0.143))
             let gap: CGFloat = width < 560 ? 4 : 10
             HStack(spacing: gap) {
-                diagram(now, current: true, palette: palette, strings: strings).frame(width: side)
-                VStack(spacing: 3) {
-                    status(now, width: width, capo: track.capo, palette: palette, pose: pose)
-                        .frame(height: 18)
-                    GeometryReader { size in
-                        let neck = NeckGeometry(
-                            size: size.size, options: options, shape: now, capo: track.capo, strings: strings,
-                            teaching: pose != nil)
-                        board(neck, now, preview, palette, pose)
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11).stroke(.white.opacity(0.16), lineWidth: 0.8)
-                            .allowsHitTesting(false))
+                diagram(now, current: !atTarget, palette: palette, strings: strings, transition: transition)
+                    .frame(width: side)
+                if let transition, let (target, at) = destination {
+                    HandChangeGuide(
+                        transition: transition, palette: palette,
+                        cue: targetTick == nil ? changeCue(at: at, name: target.name) : "\(now.name) → \(target.name)",
+                        source: sourceText(now, target, capo: track.capo),
+                        practice: onTransition.map { start in { start(now.attackTick, target.attackTick) } }
+                    )
+                } else {
+                    fretboard(now, width: width, capo: track.capo, strings: strings, palette: palette)
                 }
-                diagram(next, current: false, palette: palette, strings: strings).frame(width: side)
+                diagram(next, current: atTarget, palette: palette, strings: strings, transition: transition)
+                    .frame(width: side)
             }
             .frame(width: width, height: geo.size.height)
         }
@@ -86,15 +89,75 @@ struct HandBoard: View {
         }
     }
 
-    @ViewBuilder private func diagram(_ currentShape: HandShape?, current: Bool, palette: ScorePalette, strings: Int)
+    private func comparison(_ now: HandShape, _ next: (HandShape, Int)?, capo: Int) -> HandTransition? {
+        guard onTransition != nil || (targetTick != nil && options.teaching != true),
+            let (target, at) = next, !now.name.isEmpty, !target.name.isEmpty,
+            !now.points.isEmpty, !target.points.isEmpty
+        else { return nil }
+        // A two-grip drill plays the shapes directly, skipping the intervening melody.
+        let change = HandTransition(
+            from: now, to: target, at: targetTick == nil ? at : now.attackTick, fretOffset: options.actual ? capo : 0)
+        return change.uncertain || change.changes.isEmpty ? nil : change
+    }
+
+    private func sourceText(_ now: HandShape, _ target: HandShape, capo: Int) -> String {
+        let points = (now.points + target.points).filter { $0.tone.f > 0 }
+        let source =
+            points.contains { $0.tone.inferred }
+            ? "推算指法"
+            : points.contains { $0.source == "个人用指" }
+                ? "含个人用指"
+                : points.contains { $0.source == "参考指法" } ? "参考指法" : "原谱指法"
+        guard capo > 0 else { return source }
+        return "\(source) · 夹 \(capo) 品 · \(options.actual ? "实际" : "相对")品位"
+    }
+
+    private func changeCue(at target: Int, name: String) -> String {
+        if target == b { return "循环回到 \(name)" }
+        let index = timeline.index(target)
+        let bar = timeline.bars[index]
+        let meter = bar.meter.split(separator: "/").compactMap { Int($0) }
+        guard meter.count == 2, meter[1] > 0 else { return "换到 \(name)" }
+        let unit = max(1, ppq * 4 / meter[1])
+        let local = target - timeline.starts[index] + max(0, meter[0] * unit - bar.ticks)
+        let measure = index == timeline.index(tick) ? "" : "第 \(bar.number) 小节"
+        let beat = 1 + local / unit
+        let offset = local % unit
+        let subdivision = offset == 0 ? "" : offset * 2 == unit ? "后半" : "内"
+        return "\(measure)第 \(beat) 拍\(subdivision)换 \(name)"
+    }
+
+    private func fretboard(_ now: HandShape, width: CGFloat, capo: Int, strings: Int, palette: ScorePalette)
         -> some View
     {
+        let preview = prediction(now)
+        let pose = options.teaching == true ? HandTeaching.solve(now, capo: capo) : nil
+        return VStack(spacing: 3) {
+            status(now, width: width, capo: capo, palette: palette, pose: pose)
+                .frame(height: 18)
+            GeometryReader { size in
+                let neck = NeckGeometry(
+                    size: size.size, options: options, shape: now, capo: capo, strings: strings,
+                    teaching: pose != nil)
+                board(neck, now, preview, palette, pose)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 11).stroke(.white.opacity(0.16), lineWidth: 0.8)
+                    .allowsHitTesting(false))
+        }
+    }
+
+    @ViewBuilder private func diagram(
+        _ currentShape: HandShape?, current: Bool, palette: ScorePalette, strings: Int, transition: HandTransition?
+    ) -> some View {
         if let currentShape, !currentShape.points.isEmpty || !currentShape.name.isEmpty {
+            let title = current ? "当前" : atTarget ? "起始和弦" : "下一和弦"
             Button {
                 onHand(currentShape.tick)
             } label: {
                 VStack(spacing: 1) {
-                    Text(current ? "当前" : "下一和弦")
+                    Text(title)
                         .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                     Text(currentShape.name.isEmpty ? "单音" : currentShape.name)
                         .font(.system(size: 19, weight: .bold, design: .serif)).lineLimit(1)
@@ -127,20 +190,25 @@ struct HandBoard: View {
                                 pen.text(note == nil ? "×" : "○", x(s), 9, 13, palette.ink, .medium)
                             }
                         }
-                        let fill = current ? palette.blue : palette.ink.opacity(0.83)
+                        func fill(_ finger: Int) -> Color {
+                            if let change = transition?.changes.first(where: { $0.finger == finger }) {
+                                return change.action.color(palette)
+                            }
+                            return current ? palette.blue : palette.ink.opacity(0.83)
+                        }
                         let radius = min(6.5, dx * 0.48, dy * 0.44)
                         for (l, r) in Self.barres(fretted) {
-                            pen.line(x(l.tone.s), y(l.tone.f), x(r.tone.s), y(r.tone.f), fill, radius * 1.65)
+                            pen.line(x(l.tone.s), y(l.tone.f), x(r.tone.s), y(r.tone.f), fill(l.finger), radius * 1.65)
                         }
                         for p in fretted {
-                            pen.dot(x(p.tone.s), y(p.tone.f), radius, fill)
+                            pen.dot(x(p.tone.s), y(p.tone.f), radius, fill(p.finger))
                             pen.text(p.hand, x(p.tone.s), y(p.tone.f), radius * 1.63, palette.paper, .bold)
                         }
                     }.frame(maxHeight: 92)
                 }
                 .contentShape(Rectangle())
             }.buttonStyle(.plain)
-                .accessibilityLabel("\(current ? "当前" : "下一")和弦 \(currentShape.name)，练习手型")
+                .accessibilityLabel("\(title) \(currentShape.name)，练习手型")
         } else {
             Text(current ? "休止" : "—").font(.caption).foregroundStyle(.secondary).accessibilityLabel(
                 current ? "休止" : "无下一和弦")

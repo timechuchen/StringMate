@@ -80,8 +80,17 @@ import simd
         precondition(ScorePainter.newPlucks([iron.bars[16].tab[0]]) == [1, 6])
         precondition(ScorePainter.newPlucks([iron.bars[16].tab[1]]).isEmpty)
         let beyond = Timeline(score: catalog.first { $0.title == "真的爱你" }!)
+        checkTransitions(Timeline(score: catalog.first { $0.title == "美丽的神话" }!), beyond: beyond)
         try checkPageTurns(beyond)
         let flower = Timeline(score: catalog.first { $0.title == "军中绿花" }!)
+        let barre = HandAnalysis.shape(flower, tick: flower.starts[4], options: HandOptions())
+        let loop = HandTransition(from: barre, to: barre, at: flower.starts[4] + ppq)
+        precondition(!loop.uncertain && loop.changes.count == 1)
+        precondition(loop.changes[0].action == .keep && loop.changes[0].to == "1–3弦5品")
+        var blocked = barre
+        blocked.attack.notes = []
+        blocked.points[blocked.points.firstIndex { $0.tone.s == 2 }!].tone.f = 0
+        precondition(HandTransition(from: blocked, to: barre, at: flower.starts[4] + ppq).uncertain)
         let am = HandAnalysis.shape(flower, tick: flower.starts[1] + 480, options: HandOptions())
         precondition(
             am.points.filter { $0.tone.f > 0 }.map { [$0.tone.s, $0.tone.f, $0.finger] } == [
@@ -91,13 +100,19 @@ import simd
         var impossible = am
         for i in impossible.points.indices where impossible.points[i].tone.f > 0 { impossible.points[i].finger = 1 }
         precondition(HandTeaching.solve(impossible, capo: 0) == nil)
+        precondition(HandTransition(from: impossible, to: am, at: flower.starts[2]).uncertain)
         var options = HandOptions()
         options.teaching = true
         options.opacity = 0.53
         options.currentColor = .green
         options.nextColor = .yellow
         let decoded = try JSONDecoder().decode(HandOptions.self, from: JSONEncoder().encode(options))
-        precondition(decoded == options)
+        precondition(decoded == options && !decoded.showChanges)
+        let legacy = try JSONDecoder().decode(HandOptions.self, from: JSONEncoder().encode(HandOptions()))
+        precondition(legacy.chordChanges == nil && legacy.showChanges)
+        options.showChanges = true
+        let toggled = try JSONDecoder().decode(HandOptions.self, from: JSONEncoder().encode(options))
+        precondition(toggled.showChanges && toggled.teaching == true)
         let hold = HandAnalysis.shape(beyond, tick: beyond.starts[41] + 1920, options: HandOptions())
         precondition(hold.plucked.isEmpty)
         let tone = hold.points.first { $0.tone.s == 2 && $0.tone.f == 3 }!
@@ -115,6 +130,57 @@ import simd
                 try snapshot(flower, index: 1, width: 760, name: "teaching", directory: directory, teaching: true)
             }
         #endif
+    }
+
+    private static func checkTransitions(_ myth: Timeline, beyond: Timeline) {
+        let start = myth.starts[7]
+        let c = HandAnalysis.shape(myth, tick: start, options: HandOptions())
+        let change = c.nextChord!
+        let d = HandAnalysis.shape(myth, tick: change, options: HandOptions())
+        precondition(c.name == "C" && d.name == "D" && change == start + 2 * ppq)
+        let cd = HandTransition(from: c, to: d, at: change)
+        precondition(!cd.uncertain && cd.changes.map(\.finger) == [1, 2, 3])
+        precondition(cd.changes.allSatisfy { $0.action == .move })
+        precondition(cd.changes.map(\.from) == ["2弦1品", "4弦2品", "5弦3品"])
+        precondition(cd.changes.map(\.to) == ["3弦2品", "1弦2品", "2弦3品"])
+
+        var options = HandOptions()
+        options.fingers[d.points.first { $0.finger == 3 }!.id] = 4
+        let custom = HandAnalysis.shape(myth, tick: change, options: options)
+        let edited = HandTransition(from: c, to: custom, at: change, fretOffset: myth.score.tracks[myth.track].capo)
+        precondition(edited.changes.map(\.action) == [.move, .move, .lift, .press])
+        precondition(edited.changes[2].from == "5弦5品" && edited.changes[2].to.isEmpty)
+        precondition(edited.changes[3].to == "2弦5品" && edited.changes[3].from.isEmpty)
+        var unknown = custom
+        unknown.points[unknown.points.firstIndex { $0.finger == 4 }!].finger = 0
+        let ambiguous = HandTransition(from: c, to: unknown, at: change)
+        precondition(ambiguous.uncertain && ambiguous.changes.isEmpty)
+        var partial = d
+        partial.attack.notes.append(Tone(s: 0, f: -1, midi: 65))
+        precondition(HandTransition(from: c, to: partial, at: change).uncertain)
+
+        var ornaments = c
+        ornaments.attack.notes = []
+        for i in ornaments.points.indices {
+            switch ornaments.points[i].finger {
+            case 1: ornaments.points[i].tone.harmonic = true
+            case 2: ornaments.points[i].tone.dead = true
+            case 3: ornaments.points[i].finger = 5
+            default: break
+            }
+        }
+        let thumb = HandTransition(from: ornaments, to: ornaments, at: change)
+        precondition(thumb.changes.map(\.finger) == [5])
+
+        // In bar two the pinky leaves string two and returns before G.
+        let first = beyond.starts[1]
+        let g = HandAnalysis.shape(beyond, tick: first + 2 * ppq, options: HandOptions())
+        for offset in [0, 1680] {
+            let current = HandAnalysis.shape(beyond, tick: first + offset, options: HandOptions())
+            let transition = HandTransition(from: current, to: g, at: first + 2 * ppq)
+            let pinky = transition.changes.first { $0.finger == 4 }
+            precondition(pinky?.action == (offset == 0 ? .returnTo : .keep))
+        }
     }
 
     @MainActor private static func checkPageTurns(_ line: Timeline) throws {

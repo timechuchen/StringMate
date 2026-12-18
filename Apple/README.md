@@ -29,7 +29,7 @@ xcodebuild -project StringMate.xcodeproj -scheme StringMate -configuration Relea
 Tools/package-release.sh
 ```
 
-打包脚本核对两个版本号、解压校验签名、比对资源并生成 SHA-256 摘要。结果位于 `dist/releases/版本号/`。Mac ZIP 使用本机处理器架构，iPad IPA 包含开发描述文件。只把这两个安装包和 `SHA256SUMS.txt` 作为同名标签的私有 Release 附件发布。切勿上传个人签名配置、私钥、练习数据库或本机绑定的续签工具。
+打包脚本核对两端的版本号、解压校验签名、比对资源并生成 SHA-256 摘要。结果位于 `dist/releases/版本号/`。Mac ZIP 使用本机处理器架构。公开发布时，只上传 Mac ZIP 和仅含该 ZIP 摘要的 `SHA256SUMS.txt`。iPad IPA 包含开发描述文件，须留在本机。切勿上传个人签名配置、私钥、练习数据库或本机绑定的续签工具。
 
 ## 续签工具
 

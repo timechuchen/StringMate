@@ -14,6 +14,7 @@ struct PracticeScreen: View {
     @Local private var choosing = false
     @Local private var anchor: Int?
     @Local private var handAt = 0
+    @Local private var handTarget: Int?
     @Local private var drag: Double?
     @Local private var resume = false
     private var cfg: AudioConfig { studio.state.audio }
@@ -23,7 +24,12 @@ struct PracticeScreen: View {
     private var bar: Bar { line.bars[i] }
     private var song: Score { line.score }
     private var track: Track { song.tracks[line.track] }
-    private var bpm: Double { cfg.fixed ? cfg.bpm : cfg.bpm * line.originalBPM(tick) / song.bpm }
+    private var canCompare: Bool { studio.state.paper.board && line.hasChords && !immersion }
+    private var tempoText: String {
+        let local = line.originalBPM(tick)
+        if cfg.fixed || local == song.bpm { return "\(decimal(cfg.bpm)) BPM" }
+        return "当前 \(decimal(cfg.bpm * local / song.bpm)) BPM"
+    }
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.width > 720
@@ -31,10 +37,24 @@ struct PracticeScreen: View {
             let small = geo.size.height < 730
             VStack(spacing: flat ? 1 : 6) {
                 header(wide, flat)
-                if !immersion && !flat { sections }
+                if !immersion && !flat {
+                    HStack {
+                        sections
+                        if canCompare {
+                            Picker("手型提示", selection: $studio.state.hand.showChanges) {
+                                Text("和弦转换").tag(true)
+                                Text("动态指板").tag(false)
+                            }
+                            .pickerStyle(.segmented).labelsHidden().frame(width: wide ? 178 : 148)
+                        }
+                    }
+                }
                 if studio.state.paper.board && !immersion {
                     HandBoard(
-                        timeline: line, tick: tick, options: $studio.state.hand, a: cfg.a, b: cfg.b, onHand: showHand
+                        timeline: line, tick: tick, options: $studio.state.hand, a: cfg.a, b: cfg.b,
+                        finalLap: cfg.repeats > 0 && player.laps + 1 >= cfg.repeats,
+                        onTransition: canCompare && studio.state.hand.showChanges ? practiceTransition : nil,
+                        onHand: showHand
                     )
                     .frame(height: flat ? 110 : small ? 124 : 150)
                 }
@@ -51,7 +71,7 @@ struct PracticeScreen: View {
                             .font(.largeTitle.bold()).padding(20).pane().allowsHitTesting(false)
                     }
                 }
-                controls(wide, flat)
+                controls(wide, flat, width: geo.size.width)
             }.padding(.horizontal, wide ? 19 : 7).padding(.bottom, 5).padding(.top, flat ? 0 : 4)
         }
         .onAppear {
@@ -64,7 +84,7 @@ struct PracticeScreen: View {
         .onDisappear { studio.stopTiming() }
         .sheet(item: $panel) { sheet in
             switch sheet {
-            case .hand: ShapePanel(line: line, tick: handAt)
+            case .hand: ShapePanel(line: line, tick: handAt, targetTick: handTarget)
             case .loop:
                 LoopPanel(line: line, tick: tick) {
                     player.pause()
@@ -84,10 +104,6 @@ struct PracticeScreen: View {
                 Group {
                     Button("上一小节") { step(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
                     Button("下一小节") { step(1) }.keyboardShortcut(.rightArrow, modifiers: [])
-                    Button("加速") { studio.state.audio.bpm = min(300, cfg.bpm + 1) }.keyboardShortcut(
-                        .upArrow, modifiers: [])
-                    Button("减速") { studio.state.audio.bpm = max(20, cfg.bpm - 1) }.keyboardShortcut(
-                        .downArrow, modifiers: [])
                     Button("节拍器") { studio.state.audio.click.toggle() }.keyboardShortcut("m", modifiers: [])
                     Button("小节循环") {
                         if cfg.a != nil { clearLoop() } else { setLoop(line.starts[i], line.starts[i] + bar.ticks) }
@@ -118,7 +134,7 @@ struct PracticeScreen: View {
                         Text(studio.title(song)).lineLimit(1).font(.system(size: wide ? 20 : 17, weight: .bold))
                         if !flat {
                             Text(
-                                "\(studio.artist(song)) · \(song.key) 调 · \(song.shapeKey) 指法 · \(track.capo==0 ? "不夹":"夹 \(track.capo) 品") · \(bar.meter) · \(decimal(bpm)) BPM"
+                                "\(studio.artist(song)) · \(song.key) 调 · \(song.shapeKey) 指法 · \(track.capo==0 ? "不夹":"夹 \(track.capo) 品") · \(bar.meter) · \(tempoText)"
                             )
                             .font(.caption).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.secondary)
                         }
@@ -162,6 +178,11 @@ struct PracticeScreen: View {
     var more: some View {
         Menu {
             Button("谱面与指板设置", systemImage: "textformat.size") { panel = .view }
+            if canCompare {
+                Button(studio.state.hand.showChanges ? "显示动态指板" : "显示和弦转换", systemImage: "arrow.left.arrow.right") {
+                    studio.state.hand.showChanges.toggle()
+                }
+            }
             Button("练这个手型", systemImage: "hand.raised") { showHand(tick) }
             Button("音轨与混音", systemImage: "slider.horizontal.3") { panel = .mix }
             Button("节拍器与准备拍", systemImage: "metronome") { panel = .mix }
@@ -247,8 +268,11 @@ struct PracticeScreen: View {
             }
         }
     }
-    func controls(_ wide: Bool, _ flat: Bool) -> some View {
-        VStack(spacing: 0) {
+    func controls(_ wide: Bool, _ flat: Bool, width: CGFloat) -> some View {
+        let spacious = width >= 900
+        let compact = width < 370
+        let spacing: CGFloat = spacious ? 10 : 1
+        return VStack(spacing: 0) {
             HStack(spacing: 12) {
                 Text(clockText(line.seconds(tick, bpm: cfg.bpm, fixed: cfg.fixed)))
                 Slider(value: Binding(get: { Double(tick) }, set: { drag = $0 }), in: 0...Double(max(1, line.total))) {
@@ -279,22 +303,16 @@ struct PracticeScreen: View {
                         line.seconds(line.total, bpm: cfg.bpm, fixed: cfg.fixed)
                             + ((line.short ? 0 : song.tail) * song.bpm / cfg.bpm)))
             }.font(.caption.monospacedDigit()).padding(.horizontal, 8)
-            HStack(spacing: wide ? 10 : 1) {
-                Button {
-                    panel = .tempo
-                } label: {
-                    VStack(spacing: 1) {
-                        Text("\(decimal(bpm)) BPM").font(.subheadline.bold())
-                        if !flat { Text("\(decimal(cfg.bpm/song.bpm))×").font(.caption2) }
-                    }.lineLimit(1).minimumScaleFactor(0.68).frame(minWidth: 67, minHeight: 43)
-                }.buttonStyle(.plain).foregroundStyle(Color.sky)
-                if wide {
-                    RoundButton(icon: "metronome", label: "节拍器", bright: cfg.click, size: 34) {
-                        studio.state.audio.click.toggle()
+            HStack(spacing: spacing) {
+                HStack(spacing: spacing) {
+                    PracticeTempo(bpm: $studio.state.audio.bpm, original: song.bpm, compact: compact) { panel = .tempo }
+                    if wide {
+                        RoundButton(icon: "metronome", label: "节拍器", bright: cfg.click, size: 34) {
+                            studio.state.audio.click.toggle()
+                        }
+                        RoundButton(icon: "speaker.wave.2", label: "音轨与混音", size: 34) { panel = .mix }
                     }
-                    RoundButton(icon: "speaker.wave.2", label: "音轨与混音", size: 34) { panel = .mix }
-                }
-                Spacer(minLength: 0)
+                }.frame(maxWidth: .infinity, alignment: .leading)
                 if wide { RoundButton(icon: "backward.end.fill", label: "上一段", size: 32) { jump(-1) } }
                 RoundButton(icon: "backward.frame.fill", label: "上一小节", size: 36) { step(-1) }
                 RoundButton(
@@ -303,25 +321,35 @@ struct PracticeScreen: View {
                 ) { studio.toggle() }.keyboardShortcut(.space, modifiers: [])
                 RoundButton(icon: "forward.frame.fill", label: "下一小节", size: 36) { step(1) }
                 if wide { RoundButton(icon: "forward.end.fill", label: "下一段", size: 32) { jump(1) } }
-                Spacer(minLength: 0)
-                if wide {
-                    Button("准备拍 \(cfg.countIn == 0 ? "关":"\(cfg.countIn)")") { panel = .mix }.buttonStyle(.plain)
-                    RoundButton(icon: "slider.horizontal.3", label: "谱面设置", size: 34) { panel = .view }
-                }
-                Button {
-                    panel = .loop
-                } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: "repeat").font(.headline)
-                        Text(cfg.a == nil ? "循环" : "已练 \(player.laps) 遍").font(.caption2)
-                    }.frame(minWidth: 56, minHeight: 42).foregroundStyle(cfg.a == nil ? Color.primary : Color.sky)
-                }.buttonStyle(.plain)
+                HStack(spacing: spacing) {
+                    if wide {
+                        Button("准备拍 \(cfg.countIn == 0 ? "关":"\(cfg.countIn)")") { panel = .mix }.buttonStyle(.plain)
+                        RoundButton(icon: "slider.horizontal.3", label: "谱面设置", size: 34) { panel = .view }
+                    }
+                    Button {
+                        panel = .loop
+                    } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: "repeat").font(.headline)
+                            Text(cfg.a == nil ? "循环" : "已练 \(player.laps) 遍").font(.caption2)
+                                .lineLimit(1).minimumScaleFactor(0.68)
+                        }.frame(minWidth: wide ? 56 : 44, minHeight: 44)
+                            .foregroundStyle(cfg.a == nil ? Color.primary : Color.sky)
+                    }.buttonStyle(.plain)
+                }.frame(maxWidth: .infinity, alignment: .trailing)
             }
-        }.padding(.horizontal, wide ? 22 : 7).padding(.vertical, flat ? 0 : 6).pane(23)
+        }.padding(.horizontal, spacious ? 22 : compact ? 3 : 7).padding(.vertical, flat ? 0 : 6).pane(23)
     }
     func showHand(_ t: Int) {
         player.pause()
         handAt = t
+        handTarget = nil
+        panel = .hand
+    }
+    func practiceTransition(_ from: Int, _ to: Int) {
+        player.pause()
+        handAt = from
+        handTarget = to
         panel = .hand
     }
     func jump(_ step: Int) { seek(line.sections[min(max(0, section + step), line.sections.count - 1)].tick) }

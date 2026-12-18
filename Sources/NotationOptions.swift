@@ -49,6 +49,12 @@ struct HandOptions: Codable, Equatable {
     var opacity: Double?
     var currentRGB: [Double]?
     var nextRGB: [Double]?
+    var chordChanges: Bool?
+
+    var showChanges: Bool {
+        get { chordChanges ?? (!single && teaching != true && !locked && !whole) }
+        set { chordChanges = newValue }
+    }
 
     var currentColor: Color {
         get { color(currentRGB, or: Color(red: 1, green: 0.72, blue: 0.3)) }
@@ -78,6 +84,7 @@ struct HandSettings: View {
                 selection: Binding<Int>(
                     get: { options.teaching == true ? 2 : options.single ? 1 : 0 },
                     set: {
+                        options.showChanges = false
                         options.single = $0 == 1
                         options.teaching = $0 == 2
                     })

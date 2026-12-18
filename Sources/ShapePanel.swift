@@ -5,6 +5,7 @@ import SwiftUI
 struct ShapePanel: View {
     let line: Timeline
     let tick: Int
+    var targetTick: Int? = nil
     @EnvironmentObject private var studio: Studio
     @StateObject private var demo = AudioPlayer()
     @Local private var selected: Int?
@@ -23,16 +24,23 @@ struct ShapePanel: View {
         value.locked = false
         return value
     }
-    private var origin: Int { selected ?? tick }
+    // In a chord exercise, browsing either grip must not change the pair being played.
+    private var origin: Int { targetTick == nil ? (selected ?? tick) : tick }
     private var speed: Double { min(300, max(20, bpm.rounded())) * (slow ? 0.5 : 1) }
     private var first: HandShape { HandAnalysis.shape(line, tick: origin, options: options) }
     private var second: HandShape? {
-        first.next.map { HandAnalysis.shape(line, tick: $0, options: options) }
+        (targetTick ?? first.next).map { HandAnalysis.shape(line, tick: $0, options: options) }
+    }
+    private var showingSecond: Bool {
+        if demo.playing { return demo.tick >= 2 * ppq }
+        return targetTick != nil && selected == second?.tick
     }
     private var current: HandShape {
-        if demo.playing, demo.tick >= 2 * ppq, let second { return second }
+        if showingSecond, let second { return second }
         return first
     }
+    private var previousTick: Int? { targetTick == nil ? current.previous : (showingSecond ? tick : nil) }
+    private var nextTick: Int? { targetTick == nil ? current.next : (showingSecond ? nil : targetTick) }
     private var measure: Bar { line.bars[line.index(current.attackTick)] }
     private var saved: Int? {
         studio.state.marks.firstIndex { mark in
@@ -42,7 +50,7 @@ struct ShapePanel: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            SheetTitle("手型练习")
+            SheetTitle(targetTick == nil ? "手型练习" : "和弦转换练习")
             ScrollView {
                 VStack(alignment: .leading, spacing: 15) {
                     HStack(spacing: 10) {
@@ -60,8 +68,17 @@ struct ShapePanel: View {
                                 .foregroundStyle(saved == nil ? Color.sky : .orange)
                         }.disabled(current.points.isEmpty)
                     }
-                    HandBoard(timeline: line, tick: current.attackTick, options: .constant(options), onHand: navigate)
-                        .frame(height: 194)
+                    // Keep the arrows pointing from the starting grip to the goal for the whole exercise.
+                    let fixedPair = targetTick != nil && options.teaching != true
+                    HandBoard(
+                        timeline: line, tick: fixedPair ? tick : current.attackTick, options: .constant(options),
+                        targetTick: targetTick.map { !fixedPair && showingSecond ? tick : $0 },
+                        atTarget: fixedPair && showingSecond, onHand: navigate
+                    ).frame(height: 194)
+                    if targetTick != nil, let second, !first.points.isEmpty {
+                        exercise(second)
+                        Divider()
+                    }
                     HStack {
                         Toggle(
                             "三维关节教学 · 实验",
@@ -84,8 +101,8 @@ struct ShapePanel: View {
                     }.font(.subheadline)
                     HStack {
                         Button("上一个", systemImage: "chevron.left") {
-                            if let t = current.previous { navigate(t) }
-                        }.disabled(current.previous == nil)
+                            if let t = previousTick { navigate(t) }
+                        }.disabled(previousTick == nil)
                         Spacer()
                         Button("试听", systemImage: "speaker.wave.2.fill") {
                             let shape = current
@@ -94,12 +111,12 @@ struct ShapePanel: View {
                         }.buttonStyle(.borderedProminent).disabled(current.points.isEmpty)
                         Spacer()
                         Button("下一个", systemImage: "chevron.right") {
-                            if let t = current.next { navigate(t) }
-                        }.disabled(current.next == nil)
+                            if let t = nextTick { navigate(t) }
+                        }.disabled(nextTick == nil)
                     }
                     Divider()
                     instructions
-                    if let second, !first.points.isEmpty {
+                    if targetTick == nil, let second, !first.points.isEmpty {
                         Divider()
                         exercise(second)
                     }
@@ -261,7 +278,7 @@ struct ShapePanel: View {
     }
     private func navigate(_ t: Int) {
         demo.pause()
-        selected = t
+        selected = targetTick == nil ? t : HandAnalysis.shape(line, tick: t, options: options).tick
     }
     private func toggleFavorite() {
         if let saved {

@@ -162,8 +162,10 @@ final class AudioRender {
         if new.subdivision != old.subdivision { mapBeats() }
         if new.bpm != old.bpm || new.fixed != old.fixed {
             let tick = time.tick(frame)
-            let remaining = intro == 0 ? 0 : Int(ceil(Double(min(intro, beats * beatFrames)) / Double(beatFrames)))
-            let restFrames = max(0, intro - beats * beatFrames)
+            let countFrames = min(intro, beats * beatFrames)
+            let restFrames = intro - countFrames
+            let wholeBeats = countFrames / beatFrames
+            let partialBeat = Double(countFrames % beatFrames) / Double(beatFrames)
             let elapsed = frame - startFrame
             time.bpm = new.bpm > 0 ? new.bpm : time.route.score.bpm
             time.fixed = new.fixed
@@ -174,8 +176,9 @@ final class AudioRender {
                 Int(
                     (60 * audioRate * 4 / Double(AudioMeter(time.route.bars[time.route.index(tick)].meter).unit)
                         / time.effectiveBPM(tick)).rounded()))
-            beats = remaining
-            intro = restFrames + beats * beatFrames
+            // Rounding a partial beat up to a full beat would retrigger its click.
+            let partialFrames = min(beatFrames - 1, Int((partialBeat * Double(beatFrames)).rounded()))
+            intro = restFrames + wholeBeats * beatFrames + partialFrames
         }
         if let interval, frame < time.frame(interval.lowerBound) || frame >= time.frame(interval.upperBound) {
             start(at: interval.lowerBound, count: 0, rest: 0)

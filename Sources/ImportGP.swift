@@ -55,12 +55,25 @@ enum ImportGP {
         return String(data: data, encoding: legacy) ?? String(data: data, encoding: .windowsCP1252) ?? ""
     }
 
+    // GP7/8 keep the full score's staff visibility outside the GPIF. Read
+    // only the first view (BE view count, rest flag, BE track count, flags).
+    // Missing or unfamiliar layout data must not prevent importing the music.
+    static func numberedParts(_ data: Data) -> [Bool] {
+        guard data.count >= 9 else { return [] }
+        let views = data.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        let count = data.dropFirst(5).prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        guard views > 0, (1...128).contains(count), data.count >= 9 + count else { return [] }
+        return data.dropFirst(9).prefix(count).map { $0 & 8 != 0 }
+    }
+
     static func read(_ data: Data, ext: String) throws -> Score {
         let mismatch = ImportFailure("文件内容与 .\(ext) 格式或版本不符")
         let xml: String?
+        var numbered = [Bool]()
         switch ext {
         case "gp":
-            let bytes = try ImportArchive(data).read("Content/score.gpif")
+            let archive = try ImportArchive(data)
+            let bytes = try archive.read("Content/score.gpif")
             guard let text = String(data: bytes, encoding: .utf8),
                 text.prefix(4096).contains("<GPIF>"),
                 text.prefix(4096).range(
@@ -68,6 +81,9 @@ enum ImportGP {
                 !text.contains("<!ENTITY"), text.contains("</GPIF>")
             else { throw mismatch }
             xml = text
+            if let layout = try? archive.read("Content/PartConfiguration") {
+                numbered = numberedParts(layout)
+            }
         case "gpx":
             guard data.count > 32, ["BCFS", "BCFZ"].contains(String(decoding: data.prefix(4), as: UTF8.self)) else {
                 throw mismatch
@@ -111,7 +127,7 @@ enum ImportGP {
             data.copyBytes(to: addr.assumingMemoryBound(to: UInt8.self), count: data.count)
             input = value
         }
-        let result = ctx.objectForKeyedSubscript("readGuitarPro")?.call(withArguments: [ext, input])
+        let result = ctx.objectForKeyedSubscript("readGuitarPro")?.call(withArguments: [ext, input, numbered])
         if let e = ctx.exception {
             throw ImportFailure("无法解析 Guitar Pro 曲谱 · \((e.toString() ?? "").prefix(150))")
         }

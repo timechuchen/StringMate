@@ -23,6 +23,16 @@ struct Score: Codable, Identifiable {
     var warnings: [String] = []
     var authors: String = ""
     var schema: Int = 1
+
+    // A muted vocal staff can carry the entire numbered part. Instrumental
+    // scores may instead identify it explicitly in Guitar Pro's full score.
+    func defaultMelody(for track: Int) -> Int {
+        guard tracks.count > 1 else { return track }
+        let candidates = tracks.indices.filter { tracks[$0].hasLyrics }
+        if candidates.count == 1 { return candidates[0] }
+        let numbered = tracks.indices.filter { tracks[$0].gpNumbered == true }
+        return numbered.count == 1 ? numbered[0] : track
+    }
 }
 struct SectionMark: Codable, Hashable {
     var name: String
@@ -37,6 +47,9 @@ struct Track: Codable {
     var guitar: Bool = true
     var source: String = "原谱弦品 · 参考指法"
     var program: Int = 25
+    var gpNumbered: Bool?  // nil for non-GP sources and older import caches
+
+    var hasLyrics: Bool { bars.contains { $0.mel.contains(where: \.hasLyrics) } }
 }
 struct Bar: Codable {
     var number: Int
@@ -97,8 +110,13 @@ struct Degree: Codable {
     var slurFrom: Bool = false
     var slurTo: Bool = false
     var tri: Bool = false
-    var midi: Int? = nil
+    var midi: Int? = nil  // sounding pitch for playback
+    var writtenMidi: Int? = nil  // staff transposition and octave lines, for notation only
     var verses: [String]? = nil
+
+    var hasLyrics: Bool {
+        w.contains { !$0.isWhitespace } || verses?.contains { $0.contains { !$0.isWhitespace } } == true
+    }
 }
 enum Assets {
     static var root: URL {

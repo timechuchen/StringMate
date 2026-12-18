@@ -259,6 +259,14 @@ private final class AudioOutput: @unchecked Sendable {
         config.bpm = timeline.score.bpm
     }
 
+    func updateMelody(_ route: Timeline) {
+        timeline = route
+        // Changing the displayed part must not interrupt the guitar mix.
+        if playing && config.mix == 2 && !config.reference && count == 0 && !resting {
+            run(route, lead: false)
+        }
+    }
+
     func configure(_ value: AudioConfig) {
         if config == value { return }
         if config.a != value.a || config.b != value.b || config.step != value.step { laps = 0 }

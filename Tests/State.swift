@@ -2,11 +2,49 @@ import Foundation
 import SwiftUI
 
 @main struct StateChecks {
+    @MainActor static func checkLyricTracks(_ app: Studio, source: Score) throws {
+        var score = source
+        score.id = "split-lyric-test"
+        score.audio = nil
+        var guitar = score.tracks[0]
+        for i in guitar.bars.indices { guitar.bars[i].mel = [] }
+        var vocal = score.tracks[0]
+        vocal.muted = true
+        score.tracks = [guitar, vocal]
+        let file = StoredImport(filename: "test.gp", data: Data(), score: score, added: Date())
+        try app.add(file, track: 0)
+        precondition(app.value(score).melody == 1 && app.value(score).numbered.lyrics)
+        var old = SongState()
+        old.position = 960
+        old.tab.lyrics = false
+        app.journal.states[score.id] = old
+        app.open(score)
+        precondition(app.timeline?.track == 0 && app.timeline?.melody == 1)
+        precondition(app.player.tick == 960 && !app.state.tab.lyrics && !app.state.numbered.lyrics)
+        app.selectMelody(0)
+        app.close()
+        try app.reload()
+        app.open(score)
+        precondition(app.timeline?.melody == 0 && app.timeline?.firstLyricBar == nil)
+        app.selectTrack(1)
+        precondition(app.timeline?.track == 1 && app.timeline?.melody == 0)
+        app.selectMelody(nil)
+        app.selectTrack(0)
+        precondition(app.timeline?.melody == 1 && app.player.tick == 960)
+        app.close()
+        old.track = 1
+        app.journal.states[score.id] = old
+        app.open(score)
+        precondition(app.timeline?.track == 1 && app.timeline?.melody == 0)
+        try app.removeImported(score)
+    }
+
     @MainActor static func main() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let app = Studio(location: dir)
         precondition(app.issue == nil && app.songs.count == 19)
         let song = app.songs.first { $0.title == "真的爱你" }!
+        try checkLyricTracks(app, source: song)
         let encoded = JSONEncoder()
         encoded.outputFormatting = [.sortedKeys]
         let original = try encoded.encode(song)

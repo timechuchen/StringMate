@@ -181,6 +181,7 @@ struct ImportPreview: View {
     @StateObject private var sound = AudioPlayer()
     @Local private var paper = PaperOptions()
     @Local private var line: Timeline?
+    @Local private var lyricSummary = ""
     @Local private var problem = ""
     var body: some View {
         let tr = score.tracks[track]
@@ -195,11 +196,12 @@ struct ImportPreview: View {
                 }
             }
             if let line {
+                Text(lyricSummary).font(.caption).foregroundStyle(.secondary)
                 ScorePaper(
                     timeline: line, tick: sound.tick, options: $paper, a: nil, b: nil, onSeek: sound.seek,
                     onHand: sound.seek
                 )
-                .frame(height: 212).clipShape(.rect(cornerRadius: 9))
+                .frame(height: 232).clipShape(.rect(cornerRadius: 9))
                 Button(sound.playing ? "暂停试听" : "试听这一轨") { if sound.playing { sound.pause() } else { sound.play() } }
             }
             if !problem.isEmpty { Text(problem).foregroundStyle(.red) }
@@ -210,6 +212,13 @@ struct ImportPreview: View {
         .onChange(of: track, initial: true) { _, n in
             let route = Timeline(score: score, track: n)
             line = route
+            if let bar = route.firstLyricBar {
+                lyricSummary = "简谱和歌词来自第 \(route.melody+1) 轨，歌词从第 \(bar) 小节开始。"
+            } else if score.tracks.contains(where: \.hasLyrics) {
+                lyricSummary = "可在入库后打开「音轨与混音」，选择含歌词的简谱轨。"
+            } else {
+                lyricSummary = "这份曲谱未检测到歌词。"
+            }
             sound.load(route)
             var mix = AudioConfig()
             mix.reference = false

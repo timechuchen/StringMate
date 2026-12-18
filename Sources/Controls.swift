@@ -1,5 +1,57 @@
 import SwiftUI
 
+struct PracticeTempo: View {
+    @Binding var bpm: Double
+    let original: Double
+    let compact: Bool
+    let showSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            adjust(-1)
+            Button(action: showSettings) {
+                VStack(spacing: 1) {
+                    Text(compact ? decimal(bpm) : "\(decimal(bpm)) BPM").font(.subheadline.bold())
+                    Text(compact ? "BPM" : "\(decimal(bpm / original))×")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.68)
+                .frame(width: compact ? 48 : 68, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("练习速度")
+            .accessibilityValue("\(decimal(bpm)) BPM")
+            .help("练习速度 · 输入 BPM、选择倍速或恢复原速")
+            adjust(1)
+        }
+        .buttonStyle(.plain)
+        .background {
+            Capsule(style: .circular).fill(Color.sky.opacity(0.10))
+                .overlay(Capsule(style: .circular).strokeBorder(Color.sky.opacity(0.28), lineWidth: 0.75))
+                .frame(height: 38)
+        }
+    }
+
+    private func adjust(_ step: Double) -> some View {
+        let faster = step > 0
+        let label = faster ? "加速" : "减速"
+        return Button {
+            bpm = min(300, max(20, bpm + step))
+        } label: {
+            Image(systemName: faster ? "plus" : "minus")
+                .font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.sky)
+                .frame(width: compact ? 32 : 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonRepeatBehavior(.enabled)
+        .disabled(faster ? bpm >= 300 : bpm <= 20)
+        .accessibilityLabel(label)
+        .accessibilityHint("每次调整 1 BPM，长按连续调整")
+        .help("\(label) 1 BPM，长按连续调整")
+        #if os(macOS)
+            .keyboardShortcut(faster ? .upArrow : .downArrow, modifiers: [])
+        #endif
+    }
+}
+
 struct BPMField: View {
     @Binding var value: Double
     @Local private var input = ""
@@ -132,7 +184,7 @@ struct DisplayPanel: View {
                         Toggle("显示数字简谱", isOn: $studio.state.paper.numbers)
                         Toggle("显示和弦", isOn: $studio.state.paper.chords)
                     }
-                    Toggle("动态指板", isOn: $studio.state.paper.board)
+                    Toggle("显示手型提示", isOn: $studio.state.paper.board)
                     Toggle("自动滚谱", isOn: $studio.state.paper.follow)
                     if studio.state.paper.follow { Toggle("整页翻谱", isOn: $studio.state.paper.pageTurn) }
                     Picker("每行小节数", selection: $studio.state.paper.columns) {
@@ -144,7 +196,15 @@ struct DisplayPanel: View {
                     }
                     LabeledContent("行距") { Slider(value: $studio.state.paper.spacing, in: 0...44) }
                 }
-                Section("动态手型") { HandSettings(options: $studio.state.hand) }
+                Section("动态手型") {
+                    if studio.timeline?.hasChords == true {
+                        Picker("手型提示", selection: $studio.state.hand.showChanges) {
+                            Text("和弦转换").tag(true)
+                            Text("动态指板").tag(false)
+                        }
+                    }
+                    HandSettings(options: $studio.state.hand)
+                }
             }.formStyle(.grouped)
         }.modal(480, 650)
     }
@@ -158,8 +218,12 @@ struct MixPanel: View {
             if let t = studio.timeline {
                 Form {
                     Section("显示音轨") {
-                        choose(t, false)
-                        choose(t, true)
+                        Picker("跟练轨", selection: Binding(get: { t.track }, set: studio.selectTrack)) {
+                            ForEach(t.score.tracks.indices, id: \.self) { i in
+                                Text("\(i+1) · \(t.score.tracks[i].name)").tag(i)
+                            }
+                        }
+                        melodyPicker(t)
                         Text(t.score.tracks[t.track].source).font(.caption).foregroundStyle(.secondary)
                     }
                     Section("播放") {
@@ -223,13 +287,20 @@ struct MixPanel: View {
             }
         }.modal(500, 650)
     }
-    func choose(_ t: Timeline, _ melody: Bool) -> some View {
-        Picker(
-            melody ? "简谱轨" : "跟练轨",
-            selection: Binding(get: { melody ? t.melody : t.track }, set: { studio.track($0, melody: melody) })
+    func melodyPicker(_ t: Timeline) -> some View {
+        let tracks = t.score.tracks
+        let automatic = t.score.defaultMelody(for: t.track)
+        return Picker(
+            "简谱轨",
+            selection: Binding<Int?>(
+                get: { studio.state.automaticMelody == true ? nil : t.melody }, set: studio.selectMelody)
         ) {
-            ForEach(t.score.tracks.indices, id: \.self) { i in Text("\(i+1) · \(t.score.tracks[i].name)").tag(i) }
+            Text("自动 · 第 \(automatic+1) 轨\(tracks[automatic].hasLyrics ? "（含歌词）" : "")").tag(nil as Int?)
+            ForEach(tracks.indices, id: \.self) { i in
+                Text("\(i+1) · \(tracks[i].name)\(tracks[i].hasLyrics ? "（含歌词）" : "")").tag(Optional(i))
+            }
         }
+        .disabled(tracks.count == 1)
     }
 }
 struct ClickSettings: View {
@@ -356,8 +427,12 @@ struct HelpPanel: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("看谱").font(.headline)
                     Text("最上方是 1 弦。六线谱中的数字是品位，0 为空弦。竖线连接同时拨响的弦。括号里的延音不用再拨。H 击弦，P 勾弦，S 滑音。")
+                    Text("换和弦").font(.headline)
+                    Text("选「和弦转换」查看换和弦的拍点。绿色的手指可以保留，箭头指向新位置。「回位」表示中途会离开，换和弦时再按回原位。点「练这次转换」可以单独循环这两个手型。")
                     Text("看指板").font(.headline)
                     Text("圆圈数字是手指编号，1 至 4 依次为食指至小指，T 为拇指。蓝色表示保持，金色为当前拨响，虚线圈提示下一位置。点标记看详情，点和弦图单练。")
+                    Text("调速度").font(.headline)
+                    Text("点左下角的 − 或 ＋，每次调整 1 BPM，长按可连续调整。点数字可输入速度、选择倍速或恢复原速。")
                     Text("练难点").font(.headline)
                     Text("点音符或歌词跳转。循环中选「在谱上点选 A–B」，依次选择首尾音。节拍器、准备拍和静音练习在音轨与混音面板内。")
                     #if os(macOS)

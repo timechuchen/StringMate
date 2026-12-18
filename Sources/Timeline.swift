@@ -24,7 +24,8 @@ struct Timeline: Identifiable {
         self.score = score
         self.short = short && !score.practice.isEmpty
         self.track = score.tracks.indices.contains(track) ? track : 0
-        self.melody = melody.flatMap { score.tracks.indices.contains($0) ? $0 : nil } ?? self.track
+        self.melody = melody.flatMap { score.tracks.indices.contains($0) ? $0 : nil }
+            ?? score.defaultMelody(for: self.track)
         indices = self.short ? score.practice : score.order
         let marks = self.short ? score.shortSections : score.sections
         var records = [Bar]()
@@ -50,15 +51,13 @@ struct Timeline: Identifiable {
         for index in indices {
             var bar = score.tracks[self.track].bars[index]
             if self.melody != self.track, score.tracks[self.melody].bars.indices.contains(index) {
-                bar.mel = score.tracks[self.melody].bars[index].mel
+                let part = score.tracks[self.melody].bars[index]
+                bar.mel = part.mel
+                if let key = part.key { bar.key = key }
             }
             passes[bar.number, default: 0] += 1
             bar.pass = max(bar.pass, passes[bar.number]!)
-            for j in bar.mel.indices {
-                if let words = bar.mel[j].verses, words.indices.contains(bar.pass - 1) {
-                    bar.mel[j].w = words[bar.pass - 1]
-                }
-            }
+            bar.selectVerse()
             positions.append(count)
             update(count, bar.bpm)
             for change in bar.tempos.sorted(by: { $0.t < $1.t }) where change.t >= 0 && change.t < bar.ticks {
@@ -110,6 +109,7 @@ struct Timeline: Identifiable {
         return max(0, lo - 1)
     }
     func index(_ tick: Int) -> Int { floorIndex(starts, tick) }
+    var firstLyricBar: Int? { lineStarts.first.map { bars[index($0)].number } }
     func lyrics(at tick: Int) -> [Lyric] {
         guard let first = lineStarts.first, tick >= first else { return [] }
         let phrase = lines[floorIndex(lineStarts, tick)]
@@ -132,5 +132,34 @@ struct Timeline: Identifiable {
             ? seconds * bpm * Double(ppq) / 60
             : Double(changes[i]) + (original - offsets[i]) * tempos[i] * Double(ppq) / 60
         return Int(min(Double(total), max(0, value.rounded())))
+    }
+}
+
+private extension Bar {
+    mutating func selectVerse() {
+        // A second ending may only be played once. Some scores put its words
+        // on line 2, others on line 1. Choose once per bar to keep rests intact.
+        var verse = pass - 1
+        if !ending.isEmpty {
+            let endings = ending.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            if endings.indices.contains(verse), endings[verse] > 0 {
+                verse = endings[verse] - 1
+            }
+        }
+        if verse > 0 && !mel.contains(where: { $0.lyric(at: verse).contains { !$0.isWhitespace } }) {
+            verse = 0
+        }
+        for i in mel.indices {
+            guard mel[i].verses != nil else { continue }
+            let word = mel[i].lyric(at: verse)
+            mel[i].w = word.allSatisfy(\.isWhitespace) ? "" : word
+        }
+    }
+}
+
+private extension Degree {
+    func lyric(at verse: Int) -> String {
+        guard let verses, verses.indices.contains(verse) else { return "" }
+        return verses[verse]
     }
 }

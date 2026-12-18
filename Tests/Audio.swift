@@ -14,6 +14,32 @@ import Foundation
         return sqrt(energy / Double(n - skip))
     }
 
+    static func checkCountInChanges(_ plan: AudioScore, start: Int) throws {
+        var c = AudioConfig(bpm: 60, fixed: true, reference: false, countIn: 1, a: start, b: start + ppq, rest: 0.2)
+        let player = try AudioRender(plan, config: c, tick: start)
+        let beat = Int(audioRate)  // One beat at 60 BPM.
+        _ = try player.render(beat / 2)
+        c.bpm = 120
+        try player.configure(c)
+        let remainder = try player.render(beat / 4)
+        precondition(power(remainder.buffer) == 0, "Changing tempo repeated the count-in click")
+        _ = try player.render(beat / 4)  // Halfway through the second beat.
+        c.bpm = 60
+        try player.configure(c)
+        let onset = try player.render(5 * beat / 2 + 1)
+        precondition(onset.slices.map(\.remaining) == [3, 2, 1, 0])
+        precondition(player.frame == player.time.frame(start) + 1)
+
+        // Finish the one-beat loop and change tempo halfway through the rest.
+        let halfRest = Int(c.rest * audioRate) / 2
+        _ = try player.render(beat - 1 + halfRest)
+        c.bpm = 120
+        try player.configure(c)
+        let next = try player.render(halfRest + 1)
+        precondition(next.slices.count == 2 && next.slices[0].resting && next.slices[1].remaining == 4)
+        precondition(next.slices[1].sample - next.slices[0].sample == halfRest)
+    }
+
     @MainActor static func main() async throws {
         let songs = try Database.bundled()
         let sources = CommandLine.arguments.contains("--synth-only") ? [false] : [true, false]
@@ -59,6 +85,7 @@ import Foundation
         if full { print("Continuous playback frames:", frames) }
         let real = Timeline(score: songs.first { $0.title == "真的爱你" }!)
         let plan = AudioScore(real)
+        try checkCountInChanges(plan, start: real.starts[18])
         for i in [18, 41] {
             let start = real.starts[i]
             let second = plan.notes.filter {

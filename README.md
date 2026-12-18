@@ -2,20 +2,27 @@
 
 在 Mac 上整理曲谱，在 iPad 上边看边弹。弦伴内置 19 首曲目和随谱参考录音，支持导入 Guitar Pro 和 MusicXML 文件，离线看谱、变速跟练和记录进度。
 
-**[下载 1.0.0](https://github.com/timechuchen/StringMate/releases/tag/1.0.0)**　·　[安装与续签](Docs/安装与续签.md)　·　[图文使用指南](Docs/使用指南.md)　·　[备份与同步](Docs/使用指南.md#备份与同步)
+**[下载 Mac 版 1.0.1](https://github.com/timechuchen/StringMate/releases/download/1.0.1/StringMate-1.0.1-macOS-arm64.zip)**　·　[发布说明](https://github.com/timechuchen/StringMate/releases/tag/1.0.1)　·　[安装与续签](Docs/安装与续签.md)　·　[图文使用指南](Docs/使用指南.md)　·　[备份与同步](Docs/使用指南.md#备份与同步)
 
-![《真的爱你》的指弹谱、歌词、和弦与同步指板](Preview/reader.png)
+![《远方》第 53 小节，Am 换到 B7 时保留无名指，左下角可直接调节 BPM](Preview/chord-change.png)
+
+## 1.0.1 更新
+
+- **边弹边调速**　在播放栏点「−」或「＋」微调 1 BPM，长按可连续调整。点速度数字可直接输入目标值。
+- **看清下一次换和弦**　上图中，Am 换到 B7 时，无名指留在 3 弦 2 品。跟着箭头移动食指和中指，再按下小指。点「练这次转换」可半速或循环练这两个手型，也可以随时切回动态指板。
+- **自动找到歌词**　跟练轨和简谱轨可以分开选。导入预览会提示歌词所在的音轨和起始小节，反复段与不同结尾会切换对应的歌词。
+- **修正 Guitar Pro 简谱八度**　按原谱的记谱音高标出高低音点，播放保留实际音高。已有曲目会从本机保存的原谱更新，无需重新导入。
 
 ## 下载与安装
 
-使用有仓库访问权限的 GitHub 账户登录后下载。更新前请从「我的 → 备份、恢复与原格式导出」保存重要记录。
+更新前请从「我的 → 备份、恢复与原格式导出」保存重要记录。
 
-| 设备 | 1.0.0 安装包 | 安装方式 |
+| 设备 | 1.0.1 下载 | 安装方式 |
 | --- | --- | --- |
-| Apple 芯片 Mac · macOS 14 及以上 | [下载 ZIP](https://github.com/timechuchen/StringMate/releases/download/1.0.0/StringMate-1.0.0-macOS-arm64.zip) | 解压，拖入「应用程序」。本地签名，未经 Apple 公证。 |
-| 已登记的 iPad · iPadOS 17 及以上 | [下载 IPA](https://github.com/timechuchen/StringMate/releases/download/1.0.0/StringMate-1.0.0-iPadOS.ipa) | 在 Mac 上使用 Xcode 安装。仅适用于签名授权的 iPad。 |
+| Apple 芯片 Mac · macOS 14 及以上 | [下载 ZIP](https://github.com/timechuchen/StringMate/releases/download/1.0.1/StringMate-1.0.1-macOS-arm64.zip) · [SHA-256 校验文件](https://github.com/timechuchen/StringMate/releases/download/1.0.1/SHA256SUMS.txt) | 退出旧版，解压后拖入「应用程序」。本地签名，未经 Apple 公证。 |
+| iPad · iPadOS 17 及以上 | [下载源码](https://github.com/timechuchen/StringMate/archive/refs/tags/1.0.1.zip) | 用 Mac 上的 Xcode [为自己的 iPad 签名安装](Docs/安装与续签.md#换设备或更换-mac)。 |
 
-**iPad 开发包的签名截至 2026 年 12 月 25 日 18:38（北京时间）。** 到期后，重新下载同一个 IPA 无法延长有效期。请保留 iPad 上的弦伴，在原 Mac 上运行「弦伴一键续签」。详见[续签步骤](Docs/安装与续签.md#给-ipad-续签)。
+1.0.1 不公开分发绑定设备的 IPA。已通过个人团队安装的 iPad 用户，请保留原应用，按[续签步骤](Docs/安装与续签.md#给-ipad-续签)更新。
 
 ## 第一次练琴
 
@@ -36,4 +43,4 @@
 
 - [构建、签名与打包](Apple/README.md) · [开发与测试记录](Docs/开发与测试.md) · [导入测试](Tests/ImportNotes.md) · [同步测试](Tests/SyncChecks.md)
 - 原生 Swift 工程位于 [StringMate.xcodeproj](StringMate.xcodeproj)，界面与播放逻辑在 [Sources](Sources)，曲谱及音频在 [Assets](Assets)，构建和续签工具在 [Tools](Tools)。
-- Guitar Pro 解析使用 [alphaTab](Assets/Parser/NOTICE.txt)，乐器采样使用 [Sonivox](Assets/Sounds/NOTICE.txt)。第三方许可随资源提供。仓库和安装包供个人使用，含曲谱、录音和设备绑定的签名信息，请保持私有。
+- Guitar Pro 解析使用 [alphaTab](Assets/Parser/NOTICE.txt)，乐器采样使用 [Sonivox](Assets/Sounds/NOTICE.txt)。第三方许可随资源提供。请勿提交个人签名配置、设备描述文件或练习备份。
