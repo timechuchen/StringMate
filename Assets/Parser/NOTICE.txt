@@ -1,0 +1,8 @@
+StringMate uses the score readers and playback-route iterator from alphaTab 1.9.0
+by Daniel Kuschny and contributors. No alphaTab rendering or playback UI is used.
+Upstream: https://github.com/CoderLine/alphaTab
+Source release: https://registry.npmjs.org/@coderline/alphatab/-/alphatab-1.9.0.tgz
+SHA-1 of original archive: a0d2716da369cc8ad261842bb40594398a5fde89
+The complete modified JavaScript source is included here as alphaTab.js under
+MPL 2.0 (see alphaTab-MPL-2.0.txt). The StringMate change exposes GpifParser
+and MidiPlaybackController on exports.stringMate. Upstream notices are retained.
